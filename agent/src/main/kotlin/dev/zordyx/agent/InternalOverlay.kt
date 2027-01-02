@@ -36,6 +36,7 @@ class InternalOverlay(
     private var vao = 0
     private var vbo = 0
     private var uiTex = 0
+    private var whiteTex = 0
 
     // Uniform locations
     private var uResolution = -1
@@ -645,11 +646,13 @@ class InternalOverlay(
             if (vao != 0) gl.glDeleteVertexArrays(vao)
             if (vbo != 0) gl.glDeleteBuffers(vbo)
             if (uiTex != 0) gl.glDeleteTextures(uiTex)
+            if (whiteTex != 0) gl.glDeleteTextures(whiteTex)
         }
         program = 0
         vao = 0
         vbo = 0
         uiTex = 0
+        whiteTex = 0
     }
 
     private fun restoreCursorIfNeeded(window: Long, forceVisible: Boolean = false) {
@@ -1026,7 +1029,83 @@ class InternalOverlay(
         gl.glEnableVertexAttribArray(1)
         gl.glVertexAttribPointer(1, 2, GlBridge.GL_FLOAT, false, 16, 8L)
 
+        // 1x1 white texture used for the Silent Aim indicator square.
+        val pixel = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder())
+        pixel.put(255.toByte()).put(255.toByte()).put(255.toByte()).put(255.toByte()).flip()
+        gl.withCleanUnpackState {
+            whiteTex = gl.glGenTextures()
+            gl.glBindTexture(GlBridge.GL_TEXTURE_2D, whiteTex)
+            gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_MIN_FILTER, GlBridge.GL_NEAREST)
+            gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_MAG_FILTER, GlBridge.GL_NEAREST)
+            gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_WRAP_S, GlBridge.GL_CLAMP_TO_EDGE)
+            gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_WRAP_T, GlBridge.GL_CLAMP_TO_EDGE)
+            gl.glTexImage2D(GlBridge.GL_TEXTURE_2D, 0, GlBridge.GL_RGBA, 1, 1, 0, GlBridge.GL_RGBA, GlBridge.GL_UNSIGNED_BYTE, pixel)
+        }
+
         ZordyxAgent.log("Internal OpenGL overlay initialized (single-texture UI, skin=${skin != null})")
+    }
+
+    /**
+     * Draws the Silent Aim indicator: a small green square just above the
+     * crosshair while a target is locked. Called every frame after [onFrame]
+     * when the overlay is closed; keeps all GL state it touches.
+     */
+    fun drawAimIndicator(window: Long, active: Boolean) {
+        if (disposed || !active || isOpen) return
+        val (winW, winH) = gl.getWindowSize(window)
+        val (fbW, fbH) = gl.getFramebufferSize(window)
+        if (winW <= 0 || winH <= 0 || fbW <= 0 || fbH <= 0) return
+
+        val prevProgram = gl.glGetInteger(GlBridge.GL_CURRENT_PROGRAM)
+        val prevVao = gl.glGetInteger(GlBridge.GL_VERTEX_ARRAY_BINDING)
+        val prevVbo = gl.glGetInteger(GlBridge.GL_ARRAY_BUFFER_BINDING)
+        val prevActiveTex = gl.glGetInteger(GlBridge.GL_ACTIVE_TEXTURE)
+        val prevTex = gl.glGetInteger(GlBridge.GL_TEXTURE_BINDING_2D)
+        val prevBlend = gl.glIsEnabled(GlBridge.GL_BLEND)
+        val prevCull = gl.glIsEnabled(GlBridge.GL_CULL_FACE)
+        val prevDepth = gl.glIsEnabled(GlBridge.GL_DEPTH_TEST)
+        val prevScissor = gl.glIsEnabled(GlBridge.GL_SCISSOR_TEST)
+        val prevBlendSrc = gl.glGetInteger(GlBridge.GL_BLEND_SRC_RGB)
+        val prevBlendDst = gl.glGetInteger(GlBridge.GL_BLEND_DST_RGB)
+        val prevSampler = gl.glGetInteger(GlBridge.GL_SAMPLER_BINDING)
+        gl.glGetIntegerv(GlBridge.GL_VIEWPORT, savedViewport)
+        try {
+            if (!initialized) {
+                initGl()
+                initialized = true
+            }
+            if (whiteTex == 0 || program == 0) return
+            gl.glViewport(0, 0, fbW, fbH)
+            gl.glDisable(GlBridge.GL_DEPTH_TEST)
+            gl.glDisable(GlBridge.GL_CULL_FACE)
+            gl.glDisable(GlBridge.GL_SCISSOR_TEST)
+            gl.glEnable(GlBridge.GL_BLEND)
+            gl.glBlendFunc(GlBridge.GL_SRC_ALPHA, GlBridge.GL_ONE_MINUS_SRC_ALPHA)
+            gl.glActiveTexture(GlBridge.GL_TEXTURE0)
+            gl.glUseProgram(program)
+            gl.glBindVertexArray(vao)
+            gl.glBindBuffer(GlBridge.GL_ARRAY_BUFFER, vbo)
+            gl.glUniform2f(uResolution, winW.toFloat(), winH.toFloat())
+            gl.glUniform1i(uTex, 0)
+            gl.glBindSampler(0, 0)
+            gl.glBindTexture(GlBridge.GL_TEXTURE_2D, whiteTex)
+            gl.glUniform4f(uTint, 0.35f, 1.0f, 0.55f, 0.9f)
+            val size = 10f
+            emitQuad(winW * 0.5f - size * 0.5f, winH * 0.5f - size * 0.5f, size, size, 0f, 0f, 1f, 1f)
+        } finally {
+            gl.glBindVertexArray(prevVao)
+            gl.glBindBuffer(GlBridge.GL_ARRAY_BUFFER, prevVbo)
+            gl.glActiveTexture(prevActiveTex)
+            gl.glBindTexture(GlBridge.GL_TEXTURE_2D, prevTex)
+            gl.glBindSampler(0, prevSampler)
+            gl.glUseProgram(prevProgram)
+            gl.glViewport(savedViewport[0], savedViewport[1], savedViewport[2], savedViewport[3])
+            gl.glBlendFunc(prevBlendSrc, prevBlendDst)
+            if (prevBlend) gl.glEnable(GlBridge.GL_BLEND) else gl.glDisable(GlBridge.GL_BLEND)
+            if (prevCull) gl.glEnable(GlBridge.GL_CULL_FACE) else gl.glDisable(GlBridge.GL_CULL_FACE)
+            if (prevDepth) gl.glEnable(GlBridge.GL_DEPTH_TEST) else gl.glDisable(GlBridge.GL_DEPTH_TEST)
+            if (prevScissor) gl.glEnable(GlBridge.GL_SCISSOR_TEST) else gl.glDisable(GlBridge.GL_SCISSOR_TEST)
+        }
     }
 
     private fun compileShader(type: Int, src: String): Int {

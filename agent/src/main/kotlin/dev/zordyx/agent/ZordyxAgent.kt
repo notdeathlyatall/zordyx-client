@@ -76,12 +76,20 @@ object ZordyxAgent {
 
                 // Find GLFW's classloader and install the swapBuffers hook first.
                 var overlayHolder: InternalOverlay? = null
+                var combatHolder: CombatRuntime? = null
                 val callback = LongConsumer { window ->
                     val current = overlayHolder ?: return@LongConsumer
                     try {
                         current.onFrame(window) {
                             val flag = session.detachRequestPath
                             flag != null && Files.exists(flag)
+                        }
+                        val combat = combatHolder
+                        if (combat != null && running) {
+                            combat.tick(current.isOpen)
+                            if (!current.isOpen) {
+                                current.drawAimIndicator(window, combat.indicatorActive)
+                            }
                         }
                     } catch (error: Throwable) {
                         log("Overlay frame error: ${error.stackTraceToString()}")
@@ -93,6 +101,18 @@ object ZordyxAgent {
 
                 val glfwLoader = SwapHook.install(instrumentation, callback)
                 val gl = GlBridge(glfwLoader)
+
+                // Combat modules: reflection bridge plus doAttack / Input.tick hooks.
+                val combatBridge = McBridge(glfwLoader)
+                val combat = CombatRuntime(combatBridge, config)
+                combatHolder = combat
+                if (combatBridge.available) {
+                    CombatHooks.installAttack(instrumentation, glfwLoader, combat.attackHandler())
+                    CombatHooks.installInput(instrumentation, glfwLoader, combat.inputTickHandler())
+                } else {
+                    log("Combat modules unavailable: Minecraft classes not found (intermediary runtime expected)")
+                }
+
                 val overlay = InternalOverlay(gl, session, config) {
                     detach("requested from overlay or Zordyx Client", session)
                 }
@@ -105,6 +125,7 @@ object ZordyxAgent {
             } catch (error: Throwable) {
                 running = false
                 SwapHook.clearCallback()
+                CombatHooks.clearCallbacks()
                 log("Agent start failed: ${error.stackTraceToString()}")
                 throw error
             }
@@ -142,6 +163,7 @@ object ZordyxAgent {
             running = false
             overlayRef = null
             SwapHook.clearCallback()
+            CombatHooks.clearCallbacks()
             log("Detaching internal overlay ($reason)")
 
             try {

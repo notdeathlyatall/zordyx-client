@@ -1,6 +1,6 @@
 # Zordyx Client
 
-A Rust Windows launcher plus a Kotlin/Java overlay for **Minecraft 1.21.11 running Fabric Loader**. The overlay is a glass-style ClickGUI drawn directly inside the game window: player skin head tile, player card, Main/General sidebar, searchable module list and a settings panel for the selected module. It contains no real modules, cheats, mixins, or gameplay changes.
+A Rust Windows launcher plus a Kotlin/Java overlay for **Minecraft 1.21.11 running Fabric Loader**. The overlay is a glass-style ClickGUI drawn directly inside the game window: player skin head tile, player card, Main/General sidebar, searchable module list and a settings panel for the selected module. **Aim Assist** and **Silent Aim** are working combat modules; every other module is UI-only.
 
 ## Download
 
@@ -71,8 +71,16 @@ The overlay writes back the selected section/module, every changed setting value
    - `ZordyxAgent.kt` hooks `GLFW.glfwSwapBuffers` through ASM (`SwapHook.kt`) and polls keys with JNA (`KeyPoll.kt`, `GetAsyncKeyState`, `GetForegroundWindow`).
    - `ModuleCatalog.kt` defines sections, modules and settings; `Config.kt` loads/saves `config.json`; `UiLayout.kt` holds shared geometry; `UiRenderer.kt` paints the glass UI with Java2D; `InternalOverlay.kt` uploads the image, draws it with LWJGL and handles mouse/key input.
    - `fabric.mod.json` declares the target dependency (`minecraft` `1.21.11`) in case the jar is inspected by Fabric tooling; the jar is loaded dynamically as a Java agent rather than at game startup.
+   - `AimMath.kt` holds the pure aim math; `McBridge.kt` reaches Minecraft 1.21.11 Fabric classes (intermediary runtime names) by reflection; `CombatRuntime.kt` runs Aim Assist each frame and Silent Aim on attack; `CombatHooks.kt` hooks `MinecraftClient.doAttack()` and `Input.tick()` with ASM.
 
-No actual Minecraft classes, mixins, packets, or gameplay logic are touched.
+## Combat modules
+
+Right click a module in the list to enable it; right click again to disable it.
+
+- **Aim Assist**: turns the real camera toward the best target. Settings: Mode (Simple = constant turn rate, Adaptive = proportional step, Blatant = instant snap), Target Settings (Players / Mobs / Animals), Require Mouse Down, Strafe Increase, Check Block Break with Break Blocks Whitelist, Aim Vertically, Vertical Speed, Horizontal Speed, Max Angle, Distance, Limit to Items, Target Area (Center / Closest) and Target Mode (Distance / Yaw / Armor / Threat / Health). Friends are skipped.
+- **Silent Aim**: keeps the camera still. On attack it sends a look packet with the spoofed rotation, attacks the best target inside range, swings the hand and resets the attack cooldown, then restores the camera. Settings: Movement (Proper = no sprint, Slow = 60% movement, None = untouched), 3rd Person Aim View (turns the visible model toward the target in third person), Aim Indicator (small green marker at the crosshair while locked), Use Reach (takes the range from the Reach module) and Use Hitboxes (grows the target box with the Hitboxes module size and Players/Mobs toggles).
+
+Both modules pause while the overlay is open or a game screen is shown.
 
 ## Build and release
 
@@ -127,4 +135,4 @@ The overlay code itself (`UiRenderer.kt`, `UiLayout.kt`, `ModuleCatalog.kt`) doe
 
 ## Scope note
 
-There is no DLL shellcode, memory writing, packet manipulation, combat logic, or other game modification in this repository. The injected agent only draws an overlay and reads/writes its own config file.
+There is no DLL shellcode or direct memory writing in this repository. The injected agent draws the overlay, reads/writes its own config file, and runs Aim Assist and Silent Aim through the Reflection bridge and the two bytecode hooks described above.
